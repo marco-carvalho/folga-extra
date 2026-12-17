@@ -30,7 +30,14 @@ export const HOLIDAY_TYPE_OPTIONS: Record<
   },
 };
 
-export const holidayTypeSchema = z.custom<HolidaysTypes.HolidayType>();
+function isHolidayType(value: unknown): value is HolidaysTypes.HolidayType {
+  return (
+    typeof value === "string" && Object.hasOwn(HOLIDAY_TYPE_OPTIONS, value)
+  );
+}
+
+export const holidayTypeSchema =
+  z.custom<HolidaysTypes.HolidayType>(isHolidayType);
 export const vacationDaysModeSchema = z.enum(["range", "list"]);
 export const plainDateSchema = z.instanceof(Temporal.PlainDate);
 
@@ -89,10 +96,7 @@ const holidayTypesFromSearch = z.string().transform((raw) => {
     raw
       .split(",")
       .map((part) => part.trim())
-      .filter(
-        (part): part is HolidaysTypes.HolidayType =>
-          part in HOLIDAY_TYPE_OPTIONS,
-      ),
+      .filter(isHolidayType),
   );
 });
 

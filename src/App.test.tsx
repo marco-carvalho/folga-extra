@@ -232,6 +232,24 @@ describe("options", () => {
     expect(window.location.search).toMatch(/holidayTypes=$/);
   });
 
+  test("ignores object prototype keys as holiday types in a planner link", async () => {
+    await renderApp(`${APRIL_ONE_DAY_PLAN}&holidayTypes=toString,constructor`);
+    const options = await openOptions();
+
+    await expect
+      .element(options.getByText("Select at least one holiday type above."))
+      .toBeInTheDocument();
+    for (const name of [
+      /Public Holidays/,
+      /Bank Holidays/,
+      /School Holidays/,
+      /Observances/,
+      /Optional Holidays/,
+    ]) {
+      await expect.element(holidayType(name)).not.toBeChecked();
+    }
+  });
+
   test("switches between a range and a list of day counts", async () => {
     await renderApp("?windowStart=2026-04-01&windowEnd=2026-04-30");
     await openOptions();

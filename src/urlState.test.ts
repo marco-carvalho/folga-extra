@@ -2,6 +2,7 @@ import { describe, expect, test, vi } from "vitest";
 import { renderHook } from "vitest-browser-react";
 import {
   getDefaultFormData,
+  holidayTypeSchema,
   parseFormDataFromSearch,
   replaceUrlSearch,
   serializeFormData,
@@ -81,11 +82,35 @@ describe("parseFormDataFromSearch", () => {
     });
   });
 
+  test("rejects object prototype keys as holiday types", () => {
+    expect(
+      parseFormDataFromSearch(
+        "?holidayTypes=toString,constructor,__proto__,hasOwnProperty,valueOf,school",
+      ).holidayTypes,
+    ).toEqual(new Set(["school"]));
+  });
+
   test("reads an empty holiday type list as no holiday types", () => {
     expect(parseFormDataFromSearch("?holidayTypes=").holidayTypes).toEqual(
       new Set(),
     );
   });
+});
+
+describe("holidayTypeSchema", () => {
+  test.each(["public", "bank", "school", "observance", "optional"])(
+    "accepts %s",
+    (value) => {
+      expect(holidayTypeSchema.safeParse(value).success).toBe(true);
+    },
+  );
+
+  test.each(["toString", "constructor", "__proto__", "unknown", 1, null])(
+    "rejects %s",
+    (value) => {
+      expect(holidayTypeSchema.safeParse(value).success).toBe(false);
+    },
+  );
 });
 
 describe("serializeFormData", () => {
