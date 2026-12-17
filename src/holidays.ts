@@ -50,18 +50,18 @@ export function getStateOptions(country: string): SelectOption[] {
   ];
 }
 
-function toPlainDate(d: Date): Temporal.PlainDate {
-  return Temporal.PlainDate.from({
-    year: d.getFullYear(),
-    month: d.getMonth() + 1,
-    day: d.getDate(),
-  });
-}
-
-function expandHoliday(holiday: HolidaysTypes.Holiday): Holiday[] {
-  const end = toPlainDate(holiday.end);
+function expandHoliday(
+  holiday: HolidaysTypes.Holiday,
+  timeZone: string,
+): Holiday[] {
+  const start = Temporal.PlainDateTime.from(
+    holiday.date.slice(0, 19),
+  ).toZonedDateTime(timeZone);
+  const end = start
+    .add({ milliseconds: holiday.end.getTime() - holiday.start.getTime() })
+    .toPlainDate();
   const days: Holiday[] = [];
-  let currentDate = toPlainDate(holiday.start);
+  let currentDate = start.toPlainDate();
   while (Temporal.PlainDate.compare(currentDate, end) < 0) {
     days.push({ date: currentDate, name: holiday.name });
     currentDate = currentDate.add({ days: 1 });
@@ -76,6 +76,7 @@ export function getHolidays(query: HolidayQuery): Holiday[] {
   }
 
   hd.init(query.workCountry, query.workState);
+  const [timeZone] = hd.getTimezones();
 
   const holidayList: Holiday[] = [];
   for (let year = windowStart.year; year <= windowEnd.year; year++) {
@@ -83,7 +84,7 @@ export function getHolidays(query: HolidayQuery): Holiday[] {
       ...hd
         .getHolidays(year)
         .filter((h) => query.holidayTypes.has(h.type))
-        .flatMap(expandHoliday),
+        .flatMap((h) => expandHoliday(h, timeZone)),
     );
   }
   return holidayList;

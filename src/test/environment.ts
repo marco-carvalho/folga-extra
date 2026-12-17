@@ -1,5 +1,11 @@
 import { afterEach, vi } from "vitest";
 
+declare module "vitest" {
+  interface ProvidedContext {
+    timeZone: string;
+  }
+}
+
 const initialUrl = window.location.href;
 
 export function visit(search: string): void {

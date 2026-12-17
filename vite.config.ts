@@ -1,7 +1,21 @@
 import { defineConfig } from "vitest/config";
+import type { BrowserInstanceOption } from "vitest/node";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { playwright } from "@vitest/browser-playwright";
+
+function chromiumIn(timeZone: string): BrowserInstanceOption {
+  return {
+    browser: "chromium",
+    name: `chromium ${timeZone}`,
+    provider: playwright({
+      contextOptions: { locale: "en-US", timezoneId: timeZone },
+    }),
+    provide: { timeZone },
+  };
+}
+
+const holidayTests = ["src/holidays.test.ts"];
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -11,11 +25,13 @@ export default defineConfig({
     include: ["src/**/*.test.{ts,tsx}"],
     browser: {
       enabled: true,
-      provider: playwright({
-        contextOptions: { locale: "en-US", timezoneId: "America/Sao_Paulo" },
-      }),
+      provider: playwright(),
       headless: true,
-      instances: [{ browser: "chromium" }],
+      instances: [
+        chromiumIn("America/Sao_Paulo"),
+        { ...chromiumIn("Pacific/Honolulu"), include: holidayTests },
+        { ...chromiumIn("Asia/Tokyo"), include: holidayTests },
+      ],
     },
     coverage: {
       provider: "v8",

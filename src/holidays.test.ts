@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, inject, test } from "vitest";
 import {
   getCountryOptions,
   getHolidays,
@@ -50,6 +50,12 @@ describe("getStateOptions", () => {
 });
 
 describe("getHolidays", () => {
+  test("runs in the time zone of its browser project", () => {
+    expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(
+      inject("timeZone"),
+    );
+  });
+
   test("lists the selected holiday types of the country", () => {
     expect(describeHolidays(brazil)).toEqual([
       "2026-01-01 Ano Novo",
@@ -85,6 +91,39 @@ describe("getHolidays", () => {
       "2026-12-24 Noite de Natal",
       "2026-12-31 Véspera de Ano Novo",
     ]);
+  });
+
+  test("dates holidays that start at sunset on their calendar day", () => {
+    expect(
+      getHolidays({ ...brazil, workCountry: "AE" }).map((holiday) =>
+        holiday.date.toString(),
+      ),
+    ).toEqual([
+      "2026-01-01",
+      "2026-01-16",
+      "2026-02-18",
+      "2026-03-20",
+      "2026-03-21",
+      "2026-03-22",
+      "2026-05-27",
+      "2026-05-28",
+      "2026-05-29",
+      "2026-06-16",
+      "2026-08-25",
+      "2026-12-02",
+    ]);
+  });
+
+  test("keeps a holiday on the day its clocks change", () => {
+    expect(
+      describeHolidays({
+        ...brazil,
+        workCountry: "DE",
+        windowStart: date("2024-03-01"),
+        windowEnd: date("2024-04-30"),
+        holidayTypes: new Set(["observance"]),
+      }),
+    ).toContain("2024-03-31 Ostersonntag");
   });
 
   test("covers every year of the window", () => {
