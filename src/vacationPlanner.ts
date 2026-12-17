@@ -1,13 +1,20 @@
 import { z } from "zod";
-import { formDataSchema, plainDateSchema, type FormData } from "./urlState";
-import type { Holiday } from "./holidays";
+import {
+  formDataSchema,
+  plainDateSchema,
+  vacationDayTypeSchema,
+  type FormData,
+  type VacationDayType,
+} from "./urlState";
+import { holidaySchema, type Holiday } from "./holidays";
 
-const vacationPeriodSchema = z.object({
+export const vacationPeriodSchema = z.object({
   offStart: plainDateSchema,
   offEnd: plainDateSchema,
   vacationStart: plainDateSchema,
   vacationEnd: plainDateSchema,
   vacationDays: z.number(),
+  dayType: vacationDayTypeSchema,
 });
 export type VacationPeriod = z.infer<typeof vacationPeriodSchema>;
 
@@ -27,6 +34,7 @@ const calculationInputSchema = z.object({
   windowStart: plainDateSchema,
   windowEnd: plainDateSchema,
   dayCounts: z.array(z.number()),
+  dayType: vacationDayTypeSchema,
 });
 export type CalculationInput = z.infer<typeof calculationInputSchema>;
 
@@ -35,6 +43,17 @@ const periodGroupSchema = z.object({
   periods: z.array(vacationPeriodSchema),
 });
 export type PeriodGroup = z.infer<typeof periodGroupSchema>;
+
+const dayKindSchema = z.enum(["vacation", "extra", "other"]);
+export type DayKind = z.infer<typeof dayKindSchema>;
+
+const vacationEndRequestSchema = z.object({
+  vacationStart: plainDateSchema,
+  vacationDays: z.number(),
+  windowEnd: plainDateSchema,
+  holidays: z.array(holidaySchema),
+});
+type VacationEndRequest = z.infer<typeof vacationEndRequestSchema>;
 
 export function isWithinRange(
   date: Temporal.PlainDate,
@@ -67,6 +86,13 @@ export function formatDate(date: Temporal.PlainDate): string {
   const day = date.day.toString().padStart(2, "0");
   const month = date.month.toString().padStart(2, "0");
   return `${day}/${month}/${date.year}`;
+}
+
+export function formatDayCount(
+  count: number,
+  dayType: VacationDayType,
+): string {
+  return `${count} ${dayType} ${count === 1 ? "day" : "days"}`;
 }
 
 export function getTotalDaysOff(range: OffRange): number {
@@ -126,8 +152,66 @@ export function getCalculationInput(form: FormData): CalculationInput | null {
   ) {
     return null;
   }
-  return { windowStart, windowEnd, dayCounts: getDayCounts(form) };
+  return {
+    windowStart,
+    windowEnd,
+    dayCounts: getDayCounts(form),
+    dayType: form.vacationDayType,
+  };
 }
+
+export function getDayKind(
+  date: Temporal.PlainDate,
+  period: VacationPeriod,
+  holidays: Holiday[],
+): DayKind {
+  const dayOff = isDayOff(date, holidays);
+  if (
+    isWithinRange(date, period.vacationStart, period.vacationEnd) &&
+    (period.dayType === "calendar" || !dayOff)
+  ) {
+    return "vacation";
+  }
+  if (dayOff && isWithinRange(date, period.offStart, period.offEnd)) {
+    return "extra";
+  }
+  return "other";
+}
+
+function addCalendarDays({
+  vacationStart,
+  vacationDays,
+}: VacationEndRequest): Temporal.PlainDate {
+  return vacationStart.add({ days: vacationDays - 1 });
+}
+
+function addBusinessDays({
+  vacationStart,
+  vacationDays,
+  windowEnd,
+  holidays,
+}: VacationEndRequest): Temporal.PlainDate {
+  let vacationEnd = vacationStart;
+  let businessDays = 1;
+  while (
+    businessDays < vacationDays &&
+    Temporal.PlainDate.compare(vacationEnd, windowEnd) <= 0
+  ) {
+    vacationEnd = vacationEnd.add({ days: 1 });
+    if (!isDayOff(vacationEnd, holidays)) {
+      businessDays++;
+    }
+  }
+  return vacationEnd;
+}
+
+const vacationEndFinders: Record<
+  VacationDayType,
+  (request: VacationEndRequest) => Temporal.PlainDate
+> = {
+  calendar: addCalendarDays,
+  business: addBusinessDays,
+};
 
 function extendWhileDayOff(
   date: Temporal.PlainDate,
@@ -155,7 +239,12 @@ function findPeriodsForDayCount(
     if (isDayOff(vacationStart, holidays)) {
       continue;
     }
-    const vacationEnd = vacationStart.add({ days: vacationDays - 1 });
+    const vacationEnd = vacationEndFinders[input.dayType]({
+      vacationStart,
+      vacationDays,
+      windowEnd: input.windowEnd,
+      holidays,
+    });
     if (Temporal.PlainDate.compare(vacationEnd, input.windowEnd) > 0) {
       break;
     }
@@ -165,6 +254,7 @@ function findPeriodsForDayCount(
       vacationStart,
       vacationEnd,
       vacationDays,
+      dayType: input.dayType,
     });
   }
 

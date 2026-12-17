@@ -5,7 +5,7 @@ import { formDataSchema, plainDateSchema } from "./urlState";
 
 const hd = new Holidays();
 
-const holidaySchema = z.object({
+export const holidaySchema = z.object({
   date: plainDateSchema,
   name: z.string(),
 });

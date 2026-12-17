@@ -17,6 +17,7 @@ const customForm: FormData = {
   workCountry: "PT",
   workState: "11",
   vacationDaysMode: "list",
+  vacationDayType: "business",
   minVacationDays: 3,
   maxVacationDays: 9,
   vacationDaysList: [2, 4],
@@ -26,7 +27,7 @@ const customForm: FormData = {
 };
 
 const customSearch =
-  "workCountry=PT&workState=11&vacationDaysMode=list&minVacationDays=3&maxVacationDays=9&vacationDaysList=2%2C4&windowStart=2026-05-01&windowEnd=2026-08-31&holidayTypes=bank%2Cschool";
+  "workCountry=PT&workState=11&vacationDaysMode=list&vacationDayType=business&minVacationDays=3&maxVacationDays=9&vacationDaysList=2%2C4&windowStart=2026-05-01&windowEnd=2026-08-31&holidayTypes=bank%2Cschool";
 
 describe("getDefaultFormData", () => {
   test("plans public holidays in Brazil over a one-year window starting today", () => {
@@ -36,6 +37,7 @@ describe("getDefaultFormData", () => {
       workCountry: "BR",
       workState: "",
       vacationDaysMode: "range",
+      vacationDayType: "calendar",
       minVacationDays: 5,
       maxVacationDays: 30,
       vacationDaysList: [5, 10, 15],
@@ -65,7 +67,7 @@ describe("parseFormDataFromSearch", () => {
 
     expect(
       parseFormDataFromSearch(
-        "?vacationDaysMode=week&minVacationDays=-2&maxVacationDays=abc&vacationDaysList=0,x&windowStart=2026-13-40&windowEnd=nope",
+        "?vacationDaysMode=week&vacationDayType=weekly&minVacationDays=-2&maxVacationDays=abc&vacationDaysList=0,x&windowStart=2026-13-40&windowEnd=nope",
       ),
     ).toEqual(getDefaultFormData());
   });
@@ -88,6 +90,16 @@ describe("parseFormDataFromSearch", () => {
         "?holidayTypes=toString,constructor,__proto__,hasOwnProperty,valueOf,school",
       ).holidayTypes,
     ).toEqual(new Set(["school"]));
+  });
+
+  test.each([
+    ["", "calendar"],
+    ["?vacationDayType=business", "business"],
+    ["?vacationDayType=calendar", "calendar"],
+    ["?vacationDayType=Business", "calendar"],
+    ["?vacationDayType=", "calendar"],
+  ])("reads the day type of %s as %s", (search, dayType) => {
+    expect(parseFormDataFromSearch(search).vacationDayType).toBe(dayType);
   });
 
   test("reads an empty holiday type list as no holiday types", () => {
@@ -124,6 +136,31 @@ describe("serializeFormData", () => {
     pinToday(TODAY);
 
     expect(serializeFormData(customForm)).toBe(customSearch);
+  });
+
+  test("writes only a non-default day type", () => {
+    pinToday(TODAY);
+
+    expect(
+      serializeFormData({
+        ...getDefaultFormData(),
+        vacationDayType: "business",
+      }),
+    ).toBe("vacationDayType=business");
+    expect(
+      serializeFormData({
+        ...getDefaultFormData(),
+        vacationDayType: "calendar",
+      }),
+    ).toBe("");
+  });
+
+  test("round trips every field through the URL", () => {
+    pinToday(TODAY);
+
+    expect(parseFormDataFromSearch(serializeFormData(customForm))).toEqual(
+      customForm,
+    );
   });
 
   test("omits empty window dates", () => {

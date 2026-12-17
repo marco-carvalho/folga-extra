@@ -39,12 +39,14 @@ function isHolidayType(value: unknown): value is HolidaysTypes.HolidayType {
 export const holidayTypeSchema =
   z.custom<HolidaysTypes.HolidayType>(isHolidayType);
 export const vacationDaysModeSchema = z.enum(["range", "list"]);
+export const vacationDayTypeSchema = z.enum(["calendar", "business"]);
 export const plainDateSchema = z.instanceof(Temporal.PlainDate);
 
 export const formDataSchema = z.object({
   workCountry: z.string(),
   workState: z.string(),
   vacationDaysMode: vacationDaysModeSchema,
+  vacationDayType: vacationDayTypeSchema,
   minVacationDays: z.number().int().positive(),
   maxVacationDays: z.number().int().positive(),
   vacationDaysList: z.array(z.number().int().positive()),
@@ -59,6 +61,7 @@ const defaultFormDataSchema = formDataSchema.extend({
 });
 
 export type VacationDaysMode = z.infer<typeof vacationDaysModeSchema>;
+export type VacationDayType = z.infer<typeof vacationDayTypeSchema>;
 export type FormData = z.infer<typeof formDataSchema>;
 type DefaultFormData = z.infer<typeof defaultFormDataSchema>;
 
@@ -106,6 +109,7 @@ export function getDefaultFormData(): DefaultFormData {
     workCountry: "BR",
     workState: "",
     vacationDaysMode: "range",
+    vacationDayType: "calendar",
     minVacationDays: 5,
     maxVacationDays: 30,
     vacationDaysList: [5, 10, 15],
@@ -120,6 +124,7 @@ function searchFormSchema(defaults: DefaultFormData) {
     workCountry: z.string().catch(defaults.workCountry),
     workState: z.string().catch(defaults.workState),
     vacationDaysMode: vacationDaysModeSchema.catch(defaults.vacationDaysMode),
+    vacationDayType: vacationDayTypeSchema.catch(defaults.vacationDayType),
     minVacationDays: positiveIntFromSearch.catch(defaults.minVacationDays),
     maxVacationDays: positiveIntFromSearch.catch(defaults.maxVacationDays),
     vacationDaysList: daysListFromSearch.catch(defaults.vacationDaysList),
@@ -140,6 +145,7 @@ export function parseFormDataFromSearch(search: string): FormData {
     workCountry: params.get("workCountry"),
     workState: params.get("workState"),
     vacationDaysMode: params.get("vacationDaysMode"),
+    vacationDayType: params.get("vacationDayType"),
     minVacationDays: params.get("minVacationDays"),
     maxVacationDays: params.get("maxVacationDays"),
     vacationDaysList: params.get("vacationDaysList"),
@@ -207,6 +213,12 @@ export function serializeFormData(form: FormData): string {
     "vacationDaysMode",
     form.vacationDaysMode,
     form.vacationDaysMode !== defaults.vacationDaysMode,
+  );
+  setIfChanged(
+    params,
+    "vacationDayType",
+    form.vacationDayType,
+    form.vacationDayType !== defaults.vacationDayType,
   );
   setIfChanged(
     params,

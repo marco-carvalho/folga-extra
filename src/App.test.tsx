@@ -69,7 +69,7 @@ describe("results", () => {
 
     await button(/^3 Extra Days \(4 options\)▶$/).click();
     await expect
-      .element(button(/^02\/04\/2026 - 02\/04\/2026\(1 vacation days\)/))
+      .element(button(/^02\/04\/2026 - 02\/04\/2026\(1 calendar day\)/))
       .toBeInTheDocument();
     await expect
       .element(button(/^06\/04\/2026 - 06\/04\/2026/))
@@ -95,7 +95,7 @@ describe("results", () => {
       .not.toHaveClass(/rounded-full/);
     await expect.element(page.getByText("Total Days Off")).toBeInTheDocument();
 
-    await button(/^30\/04\/2026 - 30\/04\/2026\(1 vacation days\) ▼$/).click();
+    await button(/^30\/04\/2026 - 30\/04\/2026\(1 calendar day\) ▼$/).click();
     await expect
       .element(page.getByRole("heading", { name: "May 2026" }))
       .not.toBeInTheDocument();
@@ -305,6 +305,77 @@ describe("options", () => {
       .element(field("combobox", /Work Country/))
       .toHaveTextContent("Portugal⌄");
     expect(window.location.search).toBe("?workCountry=PT");
+  });
+});
+
+describe("day type", () => {
+  test("switches between calendar and business days and relabels the results", async () => {
+    await renderApp(
+      "?windowStart=2026-04-08&windowEnd=2026-04-14&vacationDaysMode=list&vacationDaysList=5",
+    );
+    await expect
+      .element(page.getByText("Results will appear here"))
+      .not.toBeInTheDocument();
+    expect(button(/Extra Days/).query()).toBeNull();
+
+    await openOptions();
+    await expect
+      .element(
+        page.getByText(
+          "Every day of the vacation counts, weekends and holidays included.",
+        ),
+      )
+      .toBeInTheDocument();
+
+    await button("Business days").click();
+    await expect
+      .element(
+        page.getByText(
+          "Only weekdays that are not holidays count as vacation days.",
+        ),
+      )
+      .toBeInTheDocument();
+    expect(window.location.search).toContain("vacationDayType=business");
+
+    await button("Calculate").click();
+    await button(/^2 Extra Days \(1 option\)▶$/).click();
+    await button(/^08\/04\/2026 - 14\/04\/2026\(5 business days\)/).click();
+
+    await expect
+      .element(page.getByText("5 business days", { exact: true }))
+      .toBeInTheDocument();
+    await expect
+      .element(page.getByText("11", { exact: true }))
+      .toHaveClass(/bg-indigo-100/);
+    await expect
+      .element(page.getByText("9", { exact: true }))
+      .toHaveClass(/bg-indigo-500/);
+
+    await openOptions();
+    await button("Calendar days").click();
+    expect(window.location.search).not.toContain("vacationDayType");
+    await button("Calculate").click();
+
+    await expect.element(button(/Extra Days/)).not.toBeInTheDocument();
+  });
+
+  test("opens a business-day planner link in range mode", async () => {
+    await renderApp(
+      "?windowStart=2026-04-13&windowEnd=2026-04-17&minVacationDays=4&maxVacationDays=5&vacationDayType=business",
+    );
+
+    await button(/^4 Extra Days \(1 option\)▶$/).click();
+    await button(/^2 Extra Days \(2 options\)▶$/).click();
+
+    await expect
+      .element(button(/^13\/04\/2026 - 17\/04\/2026\(5 business days\)/))
+      .toBeInTheDocument();
+    await expect
+      .element(button(/^13\/04\/2026 - 16\/04\/2026\(4 business days\)/))
+      .toBeInTheDocument();
+    await expect
+      .element(button(/^14\/04\/2026 - 17\/04\/2026\(4 business days\)/))
+      .toBeInTheDocument();
   });
 });
 

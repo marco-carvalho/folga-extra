@@ -5,7 +5,9 @@ import {
   findHoliday,
   findVacationPeriods,
   formatDate,
+  formatDayCount,
   getCalculationInput,
+  getDayKind,
   getExtraDays,
   getHolidaysInWindow,
   getTotalDaysOff,
@@ -14,6 +16,7 @@ import {
   groupPeriodsByExtraDays,
   isWeekend,
   isWithinRange,
+  type CalculationInput,
   type VacationPeriod,
 } from "./vacationPlanner";
 import { date } from "./test/environment";
@@ -36,6 +39,7 @@ const baseForm: FormData = {
   workCountry: "BR",
   workState: "",
   vacationDaysMode: "range",
+  vacationDayType: "calendar",
   minVacationDays: 3,
   maxVacationDays: 5,
   vacationDaysList: [2, 7],
@@ -58,6 +62,34 @@ function period(
     vacationDays:
       date(vacationStart).until(date(vacationEnd), { largestUnit: "day" })
         .days + 1,
+    dayType: "calendar",
+  };
+}
+
+function businessPeriod(
+  vacationStart: string,
+  vacationEnd: string,
+  offStart: string,
+  offEnd: string,
+  vacationDays: number,
+): VacationPeriod {
+  return {
+    ...period(vacationStart, vacationEnd, offStart, offEnd),
+    vacationDays,
+    dayType: "business",
+  };
+}
+
+function businessInput(
+  windowStart: string,
+  windowEnd: string,
+  dayCounts: number[],
+): CalculationInput {
+  return {
+    windowStart: date(windowStart),
+    windowEnd: date(windowEnd),
+    dayCounts,
+    dayType: "business",
   };
 }
 
@@ -127,6 +159,7 @@ describe("getCalculationInput", () => {
       windowStart: date("2026-04-01"),
       windowEnd: date("2026-04-30"),
       dayCounts: [3, 4, 5],
+      dayType: "calendar",
     });
   });
 
@@ -141,6 +174,7 @@ describe("getCalculationInput", () => {
       windowStart: date("2026-04-01"),
       windowEnd: date("2026-04-30"),
       dayCounts: [2, 7],
+      dayType: "calendar",
     });
   });
 
@@ -164,6 +198,7 @@ describe("findVacationPeriods", () => {
           windowStart: date("2026-04-01"),
           windowEnd: date("2026-04-30"),
           dayCounts: [1],
+          dayType: "calendar",
         },
         holidays,
       ),
@@ -188,6 +223,7 @@ describe("findVacationPeriods", () => {
           windowStart: date("2026-04-01"),
           windowEnd: date("2026-04-07"),
           dayCounts: [2, 1],
+          dayType: "calendar",
         },
         holidays,
       ),
@@ -209,6 +245,7 @@ describe("findVacationPeriods", () => {
           windowStart: date("2026-04-01"),
           windowEnd: date("2026-04-07"),
           dayCounts: [10, 1_000_000_000, 1],
+          dayType: "calendar",
         },
         holidays,
       ),
@@ -268,5 +305,158 @@ describe("getHolidaysInWindow", () => {
     { windowStart: date("2026-04-01"), windowEnd: null },
   ])("is empty without a complete window", (window) => {
     expect(getHolidaysInWindow(holidays, window)).toEqual([]);
+  });
+});
+
+describe("business days", () => {
+  test("labels day counts with their kind of days", () => {
+    expect(formatDayCount(1, "calendar")).toBe("1 calendar day");
+    expect(formatDayCount(10, "business")).toBe("10 business days");
+  });
+
+  test.each<[string, Partial<FormData>, number[]]>([
+    ["range", { vacationDaysMode: "range" }, [3, 4, 5]],
+    ["list", { vacationDaysMode: "list" }, [2, 7]],
+  ])("carries the business day type in %s mode", (_, change, dayCounts) => {
+    expect(
+      getCalculationInput({
+        ...baseForm,
+        ...change,
+        vacationDayType: "business",
+      }),
+    ).toEqual({
+      windowStart: date("2026-04-01"),
+      windowEnd: date("2026-04-30"),
+      dayCounts,
+      dayType: "business",
+    });
+  });
+
+  test("takes five business days from Monday to Friday between two weekends", () => {
+    const [week] = findVacationPeriods(
+      businessInput("2026-04-13", "2026-04-17", [5]),
+      holidays,
+    );
+
+    expect(week).toEqual(
+      businessPeriod("2026-04-13", "2026-04-17", "2026-04-11", "2026-04-19", 5),
+    );
+    expect(getTotalDaysOff(week)).toBe(9);
+    expect(getExtraDays(week)).toBe(4);
+  });
+
+  test("skips the weekend inside the vacation and counts it as extra days", () => {
+    const periods = findVacationPeriods(
+      businessInput("2026-04-08", "2026-04-14", [5]),
+      holidays,
+    );
+
+    expect(periods).toEqual([
+      businessPeriod("2026-04-08", "2026-04-14", "2026-04-08", "2026-04-14", 5),
+    ]);
+    expect(getExtraDays(periods[0])).toBe(2);
+    expect(
+      findVacationPeriods(
+        {
+          ...businessInput("2026-04-08", "2026-04-14", [5]),
+          dayType: "calendar",
+        },
+        holidays,
+      ),
+    ).toEqual([]);
+  });
+
+  test("skips holidays inside the vacation, moving its end", () => {
+    expect(
+      findVacationPeriods(
+        businessInput("2026-04-20", "2026-04-24", [3]),
+        holidays,
+      ),
+    ).toEqual([
+      businessPeriod("2026-04-20", "2026-04-23", "2026-04-18", "2026-04-23", 3),
+      businessPeriod("2026-04-22", "2026-04-24", "2026-04-21", "2026-04-26", 3),
+    ]);
+  });
+
+  test("sorts and groups the periods of every day count", () => {
+    const periods = findVacationPeriods(
+      businessInput("2026-04-20", "2026-04-24", [3, 1]),
+      holidays,
+    );
+
+    expect(periods).toEqual([
+      businessPeriod("2026-04-20", "2026-04-23", "2026-04-18", "2026-04-23", 3),
+      businessPeriod("2026-04-20", "2026-04-20", "2026-04-18", "2026-04-21", 1),
+      businessPeriod("2026-04-22", "2026-04-24", "2026-04-21", "2026-04-26", 3),
+      businessPeriod("2026-04-24", "2026-04-24", "2026-04-24", "2026-04-26", 1),
+      businessPeriod("2026-04-22", "2026-04-22", "2026-04-21", "2026-04-22", 1),
+    ]);
+    expect(
+      groupPeriodsByExtraDays(periods).map((group) => [
+        group.extraDays,
+        group.periods.length,
+      ]),
+    ).toEqual([
+      [3, 3],
+      [2, 1],
+      [1, 1],
+    ]);
+  });
+
+  test("warns about day counts whose last business day falls after the window", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    expect(
+      findVacationPeriods(
+        businessInput("2026-04-13", "2026-04-17", [6, 1_000_000_000]),
+        holidays,
+      ),
+    ).toEqual([]);
+    expect(warn.mock.calls).toEqual([
+      ["No valid periods found for 6 vacation days"],
+      ["No valid periods found for 1000000000 vacation days"],
+    ]);
+  });
+});
+
+describe("getDayKind", () => {
+  test("marks calendar vacation days, the days off around them and the rest", () => {
+    const easter = period(
+      "2026-04-06",
+      "2026-04-06",
+      "2026-04-03",
+      "2026-04-06",
+    );
+
+    expect(getDayKind(date("2026-04-03"), easter, holidays)).toBe("extra");
+    expect(getDayKind(date("2026-04-04"), easter, holidays)).toBe("extra");
+    expect(getDayKind(date("2026-04-06"), easter, holidays)).toBe("vacation");
+    expect(getDayKind(date("2026-04-07"), easter, holidays)).toBe("other");
+    expect(getDayKind(date("2026-04-02"), easter, holidays)).toBe("other");
+  });
+
+  test("counts a weekend inside calendar days as vacation days", () => {
+    const stretch = period(
+      "2026-04-09",
+      "2026-04-14",
+      "2026-04-09",
+      "2026-04-14",
+    );
+
+    expect(getDayKind(date("2026-04-11"), stretch, holidays)).toBe("vacation");
+  });
+
+  test("counts a weekend inside business days as extra days", () => {
+    const stretch = businessPeriod(
+      "2026-04-08",
+      "2026-04-14",
+      "2026-04-08",
+      "2026-04-14",
+      5,
+    );
+
+    expect(getDayKind(date("2026-04-11"), stretch, holidays)).toBe("extra");
+    expect(getDayKind(date("2026-04-09"), stretch, holidays)).toBe("vacation");
+    expect(getDayKind(date("2026-04-15"), stretch, holidays)).toBe("other");
   });
 });

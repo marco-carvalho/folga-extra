@@ -10,8 +10,12 @@ import {
   holidayTypeSchema,
   plainDateSchema,
   useFormUrlState,
+  vacationDayTypeSchema,
+  vacationDaysModeSchema,
   HOLIDAY_TYPE_OPTIONS,
   type FormData,
+  type VacationDayType,
+  type VacationDaysMode,
 } from "./urlState";
 import {
   getCountryOptions,
@@ -23,15 +27,18 @@ import {
   findHoliday,
   findVacationPeriods,
   formatDate,
+  formatDayCount,
   getCalculationInput,
+  getDayKind,
+  getExtraDays,
   getHolidaysInWindow,
   getTotalDaysOff,
   getWindowEndError,
   getWindowStartError,
   groupPeriodsByExtraDays,
-  isWeekend,
-  isWithinRange,
+  vacationPeriodSchema,
   type CalculationInput,
+  type DayKind,
   type VacationPeriod,
 } from "./vacationPlanner";
 
@@ -96,22 +103,47 @@ const dateFieldPropsSchema = z.object({
 
 const calendarMonthPropsSchema = z.object({
   month: plainDateSchema,
-  offStart: plainDateSchema,
-  offEnd: plainDateSchema,
-  vacationStart: plainDateSchema,
-  vacationEnd: plainDateSchema,
+  period: vacationPeriodSchema,
   dayNames: z.array(z.string()),
 });
 type CalendarMonthProps = z.infer<typeof calendarMonthPropsSchema>;
 
 const calendarViewPropsSchema = z.object({
-  offStart: plainDateSchema,
-  offEnd: plainDateSchema,
-  vacationStart: plainDateSchema,
-  vacationEnd: plainDateSchema,
-  vacationDays: z.number(),
+  period: vacationPeriodSchema,
 });
 type CalendarViewProps = z.infer<typeof calendarViewPropsSchema>;
+
+const choiceOptionSchema = z.object({
+  label: z.string(),
+  hint: z.string(),
+});
+type ChoiceOption = z.infer<typeof choiceOptionSchema>;
+
+const choiceTogglePropsSchema = z.object({
+  icon: z.string(),
+  label: z.string(),
+  tooltip: z.string(),
+  options: z.record(z.string(), choiceOptionSchema),
+  value: z.string(),
+  onChange: z.custom<(value: string) => void>(),
+});
+type ChoiceToggleProps = z.infer<typeof choiceTogglePropsSchema>;
+
+const VACATION_DAYS_MODE_OPTIONS: Record<VacationDaysMode, ChoiceOption> = {
+  range: { label: "Range", hint: "Try every day count from min to max." },
+  list: { label: "List", hint: "Try only the specific day counts you list." },
+};
+
+const VACATION_DAY_TYPE_OPTIONS: Record<VacationDayType, ChoiceOption> = {
+  calendar: {
+    label: "Calendar days",
+    hint: "Every day of the vacation counts, weekends and holidays included.",
+  },
+  business: {
+    label: "Business days",
+    hint: "Only weekdays that are not holidays count as vacation days.",
+  },
+};
 
 const numberInputFieldComponentPropsSchema = numberInputFieldPropsSchema.extend(
   {
@@ -373,6 +405,43 @@ function CheckboxGroup({
   );
 }
 
+function ChoiceToggle({
+  icon,
+  label,
+  tooltip,
+  options,
+  value,
+  onChange,
+}: ChoiceToggleProps) {
+  return (
+    <div className="space-y-2">
+      <label className="block text-gray-700 dark:text-gray-300">
+        <span className="inline-block mr-2">{icon}</span> {label}
+        <Tooltip text={tooltip} />
+      </label>
+      <div className="flex rounded-md border border-gray-300 dark:border-gray-600 overflow-hidden">
+        {Object.entries(options).map(([optionValue, option]) => (
+          <button
+            key={optionValue}
+            type="button"
+            onClick={() => onChange(optionValue)}
+            className={`flex-1 py-2 text-sm font-medium transition-colors ${
+              value === optionValue
+                ? "bg-indigo-600 text-white dark:bg-indigo-500"
+                : "bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-600"
+            }`}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+      <p className="text-xs text-gray-500 dark:text-gray-400">
+        {options[value].hint}
+      </p>
+    </div>
+  );
+}
+
 const themeToggleButtonPropsSchema = z.object({
   isDark: z.boolean(),
   onToggle: z.custom<() => void>(),
@@ -459,19 +528,14 @@ function OptionsTriggerButton({ isOpen }: OptionsTriggerButtonProps) {
   );
 }
 
-function getDayCellClassName(
-  isVacationDay: boolean,
-  isExtraDay: boolean,
-): string {
-  const base = "text-sm py-1 text-gray-900 dark:text-gray-100 ";
-  if (isVacationDay) {
-    return `${base}rounded-full bg-indigo-500 text-white font-medium`;
-  }
-  if (isExtraDay) {
-    return `${base}rounded-full bg-indigo-100 dark:bg-indigo-500/40 text-indigo-800 dark:text-indigo-200 font-medium`;
-  }
-  return base;
-}
+const DAY_CELL_BASE_CLASS_NAME =
+  "text-sm py-1 text-gray-900 dark:text-gray-100 ";
+
+const DAY_CELL_CLASS_NAMES: Record<DayKind, string> = {
+  vacation: `${DAY_CELL_BASE_CLASS_NAME}rounded-full bg-indigo-500 text-white font-medium`,
+  extra: `${DAY_CELL_BASE_CLASS_NAME}rounded-full bg-indigo-100 dark:bg-indigo-500/40 text-indigo-800 dark:text-indigo-200 font-medium`,
+  other: DAY_CELL_BASE_CLASS_NAME,
+};
 
 const THEME_KEY = "vacation-calculator-theme";
 
@@ -574,14 +638,7 @@ function VacationCalculator() {
     });
   };
 
-  function CalendarMonth({
-    month,
-    offStart,
-    offEnd,
-    vacationStart,
-    vacationEnd,
-    dayNames,
-  }: CalendarMonthProps) {
+  function CalendarMonth({ month, period, dayNames }: CalendarMonthProps) {
     const monthName = month.toLocaleString(undefined, { month: "long" });
     const year = month.year;
     const daysInMonth = month.daysInMonth;
@@ -623,28 +680,14 @@ function VacationCalculator() {
             const currentDate = month.with({ day });
             const holiday = findHoliday(currentDate, holidays);
 
-            const isVacationDay = isWithinRange(
-              currentDate,
-              vacationStart,
-              vacationEnd,
-            );
-
-            const isAroundVacation =
-              isWithinRange(
-                currentDate,
-                offStart,
-                vacationStart.subtract({ days: 1 }),
-              ) ||
-              isWithinRange(currentDate, vacationEnd.add({ days: 1 }), offEnd);
-
-            const isExtraDay =
-              isAroundVacation &&
-              (isWeekend(currentDate) || holiday !== undefined);
-
             return (
               <div
                 key={index}
-                className={getDayCellClassName(isVacationDay, isExtraDay)}
+                className={
+                  DAY_CELL_CLASS_NAMES[
+                    getDayKind(currentDate, period, holidays)
+                  ]
+                }
                 title={holiday ? holiday.name : ""}
               >
                 {day} {holiday && <span>🏝️</span>}
@@ -656,13 +699,8 @@ function VacationCalculator() {
     );
   }
 
-  function CalendarView({
-    offStart,
-    offEnd,
-    vacationStart,
-    vacationEnd,
-    vacationDays,
-  }: CalendarViewProps) {
+  function CalendarView({ period }: CalendarViewProps) {
+    const { offStart, offEnd, vacationStart, vacationEnd } = period;
     const months: Temporal.PlainDate[] = [];
     let currentMonth = offStart.with({ day: 1 });
     const lastMonth = offEnd.with({ day: 1 });
@@ -672,9 +710,9 @@ function VacationCalculator() {
       currentMonth = currentMonth.add({ months: 1 });
     }
 
-    const totalDaysOff = getTotalDaysOff({ offStart, offEnd });
+    const totalDaysOff = getTotalDaysOff(period);
 
-    const extraDays = totalDaysOff - vacationDays;
+    const extraDays = getExtraDays(period);
 
     return (
       <div className="space-y-6">
@@ -717,7 +755,7 @@ function VacationCalculator() {
                 Vacation Days
               </div>
               <div className="text-gray-900 dark:text-gray-100">
-                {vacationDays}
+                {formatDayCount(period.vacationDays, period.dayType)}
               </div>
             </div>
             <div className="bg-white dark:bg-gray-800 p-2 rounded shadow-sm">
@@ -744,10 +782,7 @@ function VacationCalculator() {
             <CalendarMonth
               key={monthIndex}
               month={month}
-              offStart={offStart}
-              offEnd={offEnd}
-              vacationStart={vacationStart}
-              vacationEnd={vacationEnd}
+              period={period}
               dayNames={DAY_NAMES}
             />
           ))}
@@ -898,36 +933,33 @@ function VacationCalculator() {
                 </FormSection>
 
                 <FormSection>
-                  <div className="space-y-2">
-                    <label className="block text-gray-700 dark:text-gray-300">
-                      <span className="inline-block mr-2">📆</span> Vacation
-                      Days
-                      <Tooltip text="Range: try every count from min to max. List: try only the specific counts you enter." />
-                    </label>
-                    <div className="flex rounded-md border border-gray-300 dark:border-gray-600 overflow-hidden">
-                      {(["range", "list"] as const).map((mode) => (
-                        <button
-                          key={mode}
-                          type="button"
-                          onClick={() =>
-                            setFormData({ ...formData, vacationDaysMode: mode })
-                          }
-                          className={`flex-1 py-2 text-sm font-medium transition-colors ${
-                            formData.vacationDaysMode === mode
-                              ? "bg-indigo-600 text-white dark:bg-indigo-500"
-                              : "bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-600"
-                          }`}
-                        >
-                          {mode === "range" ? "Range" : "List"}
-                        </button>
-                      ))}
-                    </div>
-                    <p className="text-xs text-gray-500 dark:text-gray-400">
-                      {formData.vacationDaysMode === "range"
-                        ? "Try every day count from min to max."
-                        : "Try only the specific day counts you list."}
-                    </p>
-                  </div>
+                  <ChoiceToggle
+                    icon="📆"
+                    label="Vacation Days"
+                    tooltip="Range: try every count from min to max. List: try only the specific counts you enter."
+                    options={VACATION_DAYS_MODE_OPTIONS}
+                    value={formData.vacationDaysMode}
+                    onChange={(value) =>
+                      setFormData({
+                        ...formData,
+                        vacationDaysMode: vacationDaysModeSchema.parse(value),
+                      })
+                    }
+                  />
+
+                  <ChoiceToggle
+                    icon="💼"
+                    label="Count Days As"
+                    tooltip="Calendar days: every day of the vacation counts. Business days: weekends and holidays inside the vacation do not use vacation days."
+                    options={VACATION_DAY_TYPE_OPTIONS}
+                    value={formData.vacationDayType}
+                    onChange={(value) =>
+                      setFormData({
+                        ...formData,
+                        vacationDayType: vacationDayTypeSchema.parse(value),
+                      })
+                    }
+                  />
 
                   {formData.vacationDaysMode === "range" ? (
                     <>
@@ -1099,7 +1131,12 @@ function VacationCalculator() {
                                         {formatDate(period.vacationEnd)}
                                       </span>
                                       <span className="text-sm text-gray-500 dark:text-gray-400">
-                                        ({period.vacationDays} vacation days)
+                                        (
+                                        {formatDayCount(
+                                          period.vacationDays,
+                                          period.dayType,
+                                        )}
+                                        )
                                       </span>
                                     </div>
                                     <span className="text-gray-400 dark:text-gray-500">
@@ -1110,13 +1147,7 @@ function VacationCalculator() {
                                   {/* Level 3: Calendar (when date range is expanded) */}
                                   {isPeriodExpanded && (
                                     <div className="px-6 py-4 bg-gray-50 dark:bg-gray-900/50 border-t border-gray-200 dark:border-gray-700">
-                                      <CalendarView
-                                        offStart={period.offStart}
-                                        offEnd={period.offEnd}
-                                        vacationStart={period.vacationStart}
-                                        vacationEnd={period.vacationEnd}
-                                        vacationDays={period.vacationDays}
-                                      />
+                                      <CalendarView period={period} />
                                     </div>
                                   )}
                                 </div>
