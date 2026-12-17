@@ -1,0 +1,90 @@
+import Holidays from "date-holidays";
+import type { HolidaysTypes } from "date-holidays";
+import { z } from "zod";
+import { formDataSchema, plainDateSchema } from "./urlState";
+
+const hd = new Holidays();
+
+const holidaySchema = z.object({
+  date: plainDateSchema,
+  name: z.string(),
+});
+export type Holiday = z.infer<typeof holidaySchema>;
+
+export const selectOptionSchema = z.object({
+  value: z.string(),
+  label: z.string(),
+});
+export type SelectOption = z.infer<typeof selectOptionSchema>;
+
+const holidayQuerySchema = formDataSchema.pick({
+  workCountry: true,
+  workState: true,
+  windowStart: true,
+  windowEnd: true,
+  holidayTypes: true,
+});
+export type HolidayQuery = z.infer<typeof holidayQuerySchema>;
+
+function toSortedOptions(entries: [string, string][]): SelectOption[] {
+  return entries
+    .map(([code, name]) => ({
+      value: code,
+      label: name,
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+export function getCountryOptions(): SelectOption[] {
+  return toSortedOptions(Object.entries(hd.getCountries()));
+}
+
+export function getStateOptions(country: string): SelectOption[] {
+  if (!country) {
+    return [];
+  }
+
+  return [
+    { value: "", label: "-" },
+    ...toSortedOptions(Object.entries(hd.getStates(country) || {})),
+  ];
+}
+
+function toPlainDate(d: Date): Temporal.PlainDate {
+  return Temporal.PlainDate.from({
+    year: d.getFullYear(),
+    month: d.getMonth() + 1,
+    day: d.getDate(),
+  });
+}
+
+function expandHoliday(holiday: HolidaysTypes.Holiday): Holiday[] {
+  const end = toPlainDate(holiday.end);
+  const days: Holiday[] = [];
+  let currentDate = toPlainDate(holiday.start);
+  while (Temporal.PlainDate.compare(currentDate, end) < 0) {
+    days.push({ date: currentDate, name: holiday.name });
+    currentDate = currentDate.add({ days: 1 });
+  }
+  return days;
+}
+
+export function getHolidays(query: HolidayQuery): Holiday[] {
+  const { windowStart, windowEnd } = query;
+  if (!windowStart || !windowEnd) {
+    return [];
+  }
+
+  hd.init(query.workCountry, query.workState);
+
+  const holidayList: Holiday[] = [];
+  for (let year = windowStart.year; year <= windowEnd.year; year++) {
+    holidayList.push(
+      ...hd
+        .getHolidays(year)
+        .filter((h) => query.holidayTypes.has(h.type))
+        .flatMap(expandHoliday),
+    );
+  }
+  return holidayList;
+}

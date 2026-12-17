@@ -46,8 +46,14 @@ export const formDataSchema = z.object({
   holidayTypes: z.set(holidayTypeSchema),
 });
 
+const defaultFormDataSchema = formDataSchema.extend({
+  windowStart: plainDateSchema,
+  windowEnd: plainDateSchema,
+});
+
 export type VacationDaysMode = z.infer<typeof vacationDaysModeSchema>;
 export type FormData = z.infer<typeof formDataSchema>;
+type DefaultFormData = z.infer<typeof defaultFormDataSchema>;
 
 const positiveIntFromSearch = z
   .string()
@@ -90,9 +96,9 @@ const holidayTypesFromSearch = z.string().transform((raw) => {
   );
 });
 
-export function getDefaultFormData(): FormData {
+export function getDefaultFormData(): DefaultFormData {
   const today = Temporal.Now.plainDateISO();
-  return formDataSchema.parse({
+  return defaultFormDataSchema.parse({
     workCountry: "BR",
     workState: "",
     vacationDaysMode: "range",
@@ -105,7 +111,7 @@ export function getDefaultFormData(): FormData {
   });
 }
 
-function searchFormSchema(defaults: FormData) {
+function searchFormSchema(defaults: DefaultFormData) {
   return z.object({
     workCountry: z.string().catch(defaults.workCountry),
     workState: z.string().catch(defaults.workState),
@@ -113,12 +119,8 @@ function searchFormSchema(defaults: FormData) {
     minVacationDays: positiveIntFromSearch.catch(defaults.minVacationDays),
     maxVacationDays: positiveIntFromSearch.catch(defaults.maxVacationDays),
     vacationDaysList: daysListFromSearch.catch(defaults.vacationDaysList),
-    windowStart: plainDateFromSearch.catch(
-      () => defaults.windowStart ?? Temporal.Now.plainDateISO(),
-    ),
-    windowEnd: plainDateFromSearch.catch(
-      () => defaults.windowEnd ?? Temporal.Now.plainDateISO(),
-    ),
+    windowStart: plainDateFromSearch.catch(() => defaults.windowStart),
+    windowEnd: plainDateFromSearch.catch(() => defaults.windowEnd),
     holidayTypes: holidayTypesFromSearch.catch(
       () => new Set(defaults.holidayTypes),
     ),
@@ -143,14 +145,11 @@ export function parseFormDataFromSearch(search: string): FormData {
   });
 }
 
-function sameDate(
-  a: Temporal.PlainDate | null,
-  b: Temporal.PlainDate | null,
+function isChangedDate(
+  value: Temporal.PlainDate | null,
+  defaultValue: Temporal.PlainDate,
 ): boolean {
-  if (a == null || b == null) {
-    return a == null && b == null;
-  }
-  return a.equals(b);
+  return value != null && !value.equals(defaultValue);
 }
 
 function sameNumberList(a: number[], b: number[]): boolean {
@@ -227,14 +226,13 @@ export function serializeFormData(form: FormData): string {
     params,
     "windowStart",
     form.windowStart?.toString() ?? "",
-    !sameDate(form.windowStart, defaults.windowStart) &&
-      form.windowStart != null,
+    isChangedDate(form.windowStart, defaults.windowStart),
   );
   setIfChanged(
     params,
     "windowEnd",
     form.windowEnd?.toString() ?? "",
-    !sameDate(form.windowEnd, defaults.windowEnd) && form.windowEnd != null,
+    isChangedDate(form.windowEnd, defaults.windowEnd),
   );
   setIfChanged(
     params,

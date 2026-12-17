@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Label from "@radix-ui/react-label";
 import * as Select from "@radix-ui/react-select";
-import Holidays from "date-holidays";
 import type { HolidaysTypes } from "date-holidays";
 import { z } from "zod";
 import {
@@ -14,8 +13,27 @@ import {
   HOLIDAY_TYPE_OPTIONS,
   type FormData,
 } from "./urlState";
-
-const hd = new Holidays();
+import {
+  getCountryOptions,
+  getHolidays,
+  getStateOptions,
+  selectOptionSchema,
+} from "./holidays";
+import {
+  findHoliday,
+  findVacationPeriods,
+  formatDate,
+  getCalculationInput,
+  getHolidaysInWindow,
+  getTotalDaysOff,
+  getWindowEndError,
+  getWindowStartError,
+  groupPeriodsByExtraDays,
+  isWeekend,
+  isWithinRange,
+  type CalculationInput,
+  type VacationPeriod,
+} from "./vacationPlanner";
 
 const DAY_NAMES = Array.from({ length: 7 }, (_, i) =>
   Temporal.PlainDate.from("2024-01-07")
@@ -25,30 +43,8 @@ const DAY_NAMES = Array.from({ length: 7 }, (_, i) =>
 
 const reactNodeSchema = z.custom<ReactNode>();
 const formDataKeySchema = formDataSchema.keyof();
-const formFieldChangeSchema = z.custom<
-  (name: keyof FormData, value: string) => void
->((value) => typeof value === "function");
-
-const holidaySchema = z.object({
-  date: plainDateSchema,
-  name: z.string(),
-});
-type Holiday = z.infer<typeof holidaySchema>;
-
-const vacationPeriodSchema = z.object({
-  offStart: plainDateSchema,
-  offEnd: plainDateSchema,
-  vacationStart: plainDateSchema,
-  vacationEnd: plainDateSchema,
-  vacationDays: z.number(),
-});
-type VacationPeriod = z.infer<typeof vacationPeriodSchema>;
-
-const selectOptionSchema = z.object({
-  value: z.string(),
-  label: z.string(),
-});
-type SelectOption = z.infer<typeof selectOptionSchema>;
+const formFieldChangeSchema =
+  z.custom<(name: keyof FormData, value: string) => void>();
 
 const cardPropsSchema = z.object({
   children: reactNodeSchema,
@@ -134,9 +130,7 @@ type SelectFieldComponentProps = z.infer<
 >;
 
 const dateFieldComponentPropsSchema = dateFieldPropsSchema.extend({
-  onChange: z.custom<(date: Temporal.PlainDate | null) => void>(
-    (value) => typeof value === "function",
-  ),
+  onChange: z.custom<(date: Temporal.PlainDate | null) => void>(),
 });
 type DateFieldComponentProps = z.infer<typeof dateFieldComponentPropsSchema>;
 
@@ -151,9 +145,8 @@ const checkboxGroupPropsSchema = z.object({
     }),
   ),
   selectedValues: z.set(holidayTypeSchema),
-  onChange: z.custom<
-    (value: HolidaysTypes.HolidayType, checked: boolean) => void
-  >((value) => typeof value === "function"),
+  onChange:
+    z.custom<(value: HolidaysTypes.HolidayType, checked: boolean) => void>(),
   tooltip: z.string(),
 });
 type CheckboxGroupProps = z.infer<typeof checkboxGroupPropsSchema>;
@@ -382,7 +375,7 @@ function CheckboxGroup({
 
 const themeToggleButtonPropsSchema = z.object({
   isDark: z.boolean(),
-  onToggle: z.custom<() => void>((value) => typeof value === "function"),
+  onToggle: z.custom<() => void>(),
 });
 type ThemeToggleButtonProps = z.infer<typeof themeToggleButtonPropsSchema>;
 
@@ -466,41 +459,6 @@ function OptionsTriggerButton({ isOpen }: OptionsTriggerButtonProps) {
   );
 }
 
-function toSortedOptions(entries: [string, unknown][]): SelectOption[] {
-  return entries
-    .map(([code, name]) => ({
-      value: code,
-      label: name as string,
-    }))
-    .sort((a, b) => a.label.localeCompare(b.label));
-}
-
-function getCountryOptions(): SelectOption[] {
-  return toSortedOptions(Object.entries(hd.getCountries()));
-}
-
-function getStateOptions(country: string): SelectOption[] {
-  if (!country) {
-    return [];
-  }
-
-  return [
-    { value: "", label: "-" },
-    ...toSortedOptions(Object.entries(hd.getStates(country) || {})),
-  ];
-}
-
-function isWithinRange(
-  date: Temporal.PlainDate,
-  start: Temporal.PlainDate,
-  end: Temporal.PlainDate,
-): boolean {
-  return (
-    Temporal.PlainDate.compare(date, start) >= 0 &&
-    Temporal.PlainDate.compare(date, end) <= 0
-  );
-}
-
 function getDayCellClassName(
   isVacationDay: boolean,
   isExtraDay: boolean,
@@ -544,57 +502,19 @@ function VacationCalculator() {
     new Set(),
   );
 
-  const holidays = useMemo(() => {
-    if (!formData.windowStart || !formData.windowEnd) {
-      return [];
-    }
-
-    const holidayCalendar = hd;
-    holidayCalendar.init(formData.workCountry, formData.workState);
-
-    const startYear = formData.windowStart.year;
-    const endYear = formData.windowEnd.year;
-
-    const holidayList: Holiday[] = [];
-
-    const toPlainDate = (d: Date): Temporal.PlainDate =>
-      Temporal.PlainDate.from({
-        year: d.getFullYear(),
-        month: d.getMonth() + 1,
-        day: d.getDate(),
-      });
-
-    for (let year = startYear; year <= endYear; year++) {
-      const yearHolidays = holidayCalendar.getHolidays(year);
-
-      yearHolidays.forEach((h: HolidaysTypes.Holiday) => {
-        if (!formData.holidayTypes.has(h.type)) {
-          return;
-        }
-
-        const start = toPlainDate(h.start);
-        const end = toPlainDate(h.end);
-
-        let currentDate = start;
-        while (Temporal.PlainDate.compare(currentDate, end) < 0) {
-          holidayList.push({
-            date: currentDate,
-            name: h.name,
-          });
-
-          currentDate = currentDate.add({ days: 1 });
-        }
-      });
-    }
-
-    return holidayList;
-  }, [
-    formData.windowEnd,
-    formData.windowStart,
-    formData.workCountry,
-    formData.workState,
-    formData.holidayTypes,
-  ]);
+  const { workCountry, workState, windowStart, windowEnd, holidayTypes } =
+    formData;
+  const holidays = useMemo(
+    () =>
+      getHolidays({
+        workCountry,
+        workState,
+        windowStart,
+        windowEnd,
+        holidayTypes,
+      }),
+    [windowEnd, windowStart, workCountry, workState, holidayTypes],
+  );
 
   const handleNumberChange = (name: keyof FormData, value: string): void => {
     const numValue = value === "" ? 0 : parseInt(value, 10);
@@ -604,238 +524,24 @@ function VacationCalculator() {
     });
   };
 
-  const hasErrors = (): boolean => {
-    if (!formData.windowStart || !formData.windowEnd) {
-      return true;
-    }
-    if (
-      Temporal.PlainDate.compare(formData.windowEnd, formData.windowStart) <= 0
-    )
-      return true;
+  const calculationInput = getCalculationInput(formData);
 
-    if (formData.vacationDaysMode === "range") {
-      if (formData.minVacationDays <= 0 || formData.maxVacationDays <= 0)
-        return true;
-      if (formData.minVacationDays > formData.maxVacationDays) return true;
-    } else {
-      if (formData.vacationDaysList.length === 0) return true;
-    }
-
-    return false;
-  };
-
-  const isHoliday = (date: Temporal.PlainDate): boolean => {
-    return holidays.some((holiday) => holiday.date.equals(date));
-  };
-
-  const isWeekendOrHoliday = (date: Temporal.PlainDate): boolean => {
-    const day = date.dayOfWeek;
-    return day === 6 || day === 7 || isHoliday(date);
-  };
-
-  const handleCalculate = (): void => {
-    const { minVacationDays, maxVacationDays, windowStart, windowEnd } =
-      formData;
-
-    if (!windowStart || !windowEnd) return;
-
-    const calculateOffStart = (
-      vacationStart: Temporal.PlainDate,
-    ): Temporal.PlainDate => {
-      let offStart = vacationStart;
-      let tempDate = vacationStart.subtract({ days: 1 });
-
-      while (isWeekendOrHoliday(tempDate)) {
-        offStart = offStart.subtract({ days: 1 });
-        tempDate = tempDate.subtract({ days: 1 });
-      }
-
-      return offStart;
-    };
-
-    const calculateOffEnd = (
-      vacationEnd: Temporal.PlainDate,
-    ): Temporal.PlainDate => {
-      let offEnd = vacationEnd;
-      let tempDate = vacationEnd.add({ days: 1 });
-
-      while (isWeekendOrHoliday(tempDate)) {
-        offEnd = offEnd.add({ days: 1 });
-        tempDate = tempDate.add({ days: 1 });
-      }
-
-      return offEnd;
-    };
-
-    const checkForOverlaps = (
-      offStart: Temporal.PlainDate,
-      offEnd: Temporal.PlainDate,
-      existingPeriods: VacationPeriod[],
-      minGapBetweenPeriods: number,
-    ): boolean => {
-      const bufferStart = offStart.subtract({
-        days: minGapBetweenPeriods,
-      });
-      const bufferEnd = offEnd.add({ days: minGapBetweenPeriods });
-
-      for (const period of existingPeriods) {
-        if (
-          Temporal.PlainDate.compare(bufferStart, period.offEnd) <= 0 &&
-          Temporal.PlainDate.compare(bufferEnd, period.offStart) >= 0
-        ) {
-          return true;
-        }
-      }
-
-      return false;
-    };
-
-    const calculateTotalDaysOff = (period: VacationPeriod): number => {
-      const totalDaysOff =
-        period.offStart.until(period.offEnd, { largestUnit: "day" }).days + 1;
-
-      return totalDaysOff;
-    };
-
-    const findBestAvailablePeriods = (
-      windowStart: Temporal.PlainDate,
-      windowEnd: Temporal.PlainDate,
-      existingPeriods: VacationPeriod[],
-      vacationDays: number,
-      minGapBetweenPeriods: number = 3,
-    ): VacationPeriod[] => {
-      let currentDate = windowStart;
-      const candidatePeriods: {
-        period: VacationPeriod;
-        totalDaysOff: number;
-      }[] = [];
-
-      while (Temporal.PlainDate.compare(currentDate, windowEnd) <= 0) {
-        if (
-          currentDate.dayOfWeek !== 6 &&
-          currentDate.dayOfWeek !== 7 &&
-          !isHoliday(currentDate)
-        ) {
-          const vacationStart = currentDate;
-          const vacationEnd = vacationStart.add({
-            days: vacationDays - 1,
-          });
-
-          if (Temporal.PlainDate.compare(vacationEnd, windowEnd) > 0) {
-            break;
-          }
-
-          const offStart = calculateOffStart(vacationStart);
-          const offEnd = calculateOffEnd(vacationEnd);
-
-          const overlaps = checkForOverlaps(
-            offStart,
-            offEnd,
-            existingPeriods,
-            minGapBetweenPeriods,
-          );
-
-          if (!overlaps) {
-            const period: VacationPeriod = {
-              offStart,
-              offEnd,
-              vacationStart,
-              vacationEnd,
-              vacationDays,
-            };
-
-            const totalDaysOff = calculateTotalDaysOff(period);
-            candidatePeriods.push({ period, totalDaysOff });
-          }
-        }
-
-        currentDate = currentDate.add({ days: 1 });
-      }
-
-      if (candidatePeriods.length === 0) {
-        throw new Error(
-          "Could not find any valid vacation period within the search range",
-        );
-      }
-
-      candidatePeriods.sort((a, b) => {
-        if (b.totalDaysOff !== a.totalDaysOff) {
-          return b.totalDaysOff - a.totalDaysOff;
-        }
-
-        const diffA = Math.abs(
-          windowStart.until(a.period.vacationStart, { largestUnit: "day" })
-            .days,
-        );
-        const diffB = Math.abs(
-          windowStart.until(b.period.vacationStart, { largestUnit: "day" })
-            .days,
-        );
-        return diffA - diffB;
-      });
-
-      return candidatePeriods.map((cp) => cp.period);
-    };
-
-    const allCandidatePeriods: VacationPeriod[] = [];
-
-    const dayCounts: number[] =
-      formData.vacationDaysMode === "range"
-        ? Array.from(
-            { length: maxVacationDays - minVacationDays + 1 },
-            (_, i) => minVacationDays + i,
-          )
-        : formData.vacationDaysList;
-
-    for (const vacationDays of dayCounts) {
-      try {
-        const periods = findBestAvailablePeriods(
-          windowStart,
-          windowEnd,
-          [],
-          vacationDays,
-          0,
-        );
-        allCandidatePeriods.push(...periods);
-      } catch {
-        console.warn(
-          `No valid periods found for ${vacationDays} vacation days`,
-        );
-      }
-    }
-
-    const filteredPeriods = allCandidatePeriods.filter((period) => {
-      const extraDays = calculateTotalDaysOff(period) - period.vacationDays;
-      return extraDays > 0;
-    });
-
-    filteredPeriods.sort((a, b) => {
-      const extraDaysA = calculateTotalDaysOff(a) - a.vacationDays;
-      const extraDaysB = calculateTotalDaysOff(b) - b.vacationDays;
-
-      if (extraDaysB !== extraDaysA) {
-        return extraDaysB - extraDaysA;
-      }
-
-      return Temporal.PlainDate.compare(a.vacationStart, b.vacationStart);
-    });
-
-    setVacationPeriods(filteredPeriods);
+  const handleCalculate = (input: CalculationInput): void => {
+    setVacationPeriods(findVacationPeriods(input, holidays));
     setShowCalendars(true);
     setExpandedExtraDays(new Set());
     setExpandedPeriods(new Set());
     setIsDrawerOpen(false);
   };
 
-  const handleCalculateRef = useRef(handleCalculate);
-  handleCalculateRef.current = handleCalculate;
-  const hasErrorsRef = useRef(hasErrors);
-  hasErrorsRef.current = hasErrors;
+  const calculateOnMountRef = useRef(() => {
+    if (calculationInput) {
+      handleCalculate(calculationInput);
+    }
+  });
 
   useEffect(() => {
-    if (!hasErrorsRef.current()) {
-      handleCalculateRef.current();
-    }
+    calculateOnMountRef.current();
   }, []);
 
   const handleWindowStartChange = (date: Temporal.PlainDate | null): void => {
@@ -868,27 +574,6 @@ function VacationCalculator() {
     });
   };
 
-  const getWindowStartErrorMessage = (): string | null => {
-    if (!formData.windowStart) {
-      return "Please enter a valid window start";
-    }
-    return null;
-  };
-
-  const getWindowEndErrorMessage = (): string | null => {
-    if (!formData.windowEnd) {
-      return "Please enter a valid window end";
-    }
-    if (
-      formData.windowStart &&
-      formData.windowEnd &&
-      Temporal.PlainDate.compare(formData.windowEnd, formData.windowStart) <= 0
-    ) {
-      return "Window end must be after window start";
-    }
-    return null;
-  };
-
   function CalendarMonth({
     month,
     offStart,
@@ -910,20 +595,6 @@ function VacationCalculator() {
     for (let i = 1; i <= daysInMonth; i++) {
       days.push(i);
     }
-
-    const isWeekend = (date: Temporal.PlainDate): boolean => {
-      const day = date.dayOfWeek;
-      return day === 6 || day === 7;
-    };
-
-    const isHolidayDate = (date: Temporal.PlainDate): boolean => {
-      return isHoliday(date);
-    };
-
-    const getHolidayName = (date: Temporal.PlainDate): string => {
-      const holiday = holidays.find((h) => h.date.equals(date));
-      return holiday ? holiday.name : "";
-    };
 
     return (
       <div className="text-center space-y-2">
@@ -950,6 +621,7 @@ function VacationCalculator() {
             }
 
             const currentDate = month.with({ day });
+            const holiday = findHoliday(currentDate, holidays);
 
             const isVacationDay = isWithinRange(
               currentDate,
@@ -967,17 +639,15 @@ function VacationCalculator() {
 
             const isExtraDay =
               isAroundVacation &&
-              (isWeekend(currentDate) || isHolidayDate(currentDate));
-
-            const showHolidayIcon = isHolidayDate(currentDate);
+              (isWeekend(currentDate) || holiday !== undefined);
 
             return (
               <div
                 key={index}
                 className={getDayCellClassName(isVacationDay, isExtraDay)}
-                title={showHolidayIcon ? getHolidayName(currentDate) : ""}
+                title={holiday ? holiday.name : ""}
               >
-                {day} {showHolidayIcon && <span>🏝️</span>}
+                {day} {holiday && <span>🏝️</span>}
               </div>
             );
           })}
@@ -1002,17 +672,9 @@ function VacationCalculator() {
       currentMonth = currentMonth.add({ months: 1 });
     }
 
-    const totalDaysOff =
-      offStart.until(offEnd, { largestUnit: "day" }).days + 1;
+    const totalDaysOff = getTotalDaysOff({ offStart, offEnd });
 
     const extraDays = totalDaysOff - vacationDays;
-
-    const formatDate = (date: Temporal.PlainDate): string => {
-      const day = date.day.toString().padStart(2, "0");
-      const month = date.month.toString().padStart(2, "0");
-      const year = date.year;
-      return `${day}/${month}/${year}`;
-    };
 
     return (
       <div className="space-y-6">
@@ -1111,6 +773,8 @@ function VacationCalculator() {
 
   const countryOptions = getCountryOptions();
   const stateOptions = getStateOptions(formData.workCountry);
+  const holidaysInWindow = getHolidaysInWindow(holidays, formData);
+  const periodGroups = groupPeriodsByExtraDays(vacationPeriods);
 
   return (
     <div className="min-h-dvh bg-gray-50 dark:bg-gray-900">
@@ -1202,61 +866,32 @@ function VacationCalculator() {
                         <div className="p-3 text-sm text-gray-500 dark:text-gray-400">
                           Select at least one holiday type above.
                         </div>
+                      ) : holidaysInWindow.length === 0 ? (
+                        <div className="p-3 text-sm text-gray-500 dark:text-gray-400">
+                          No holidays in the selected window.
+                        </div>
                       ) : (
-                        (() => {
-                          const { windowStart, windowEnd } = formData;
-                          const inWindow =
-                            windowStart && windowEnd
-                              ? holidays
-                                  .filter(
-                                    (h) =>
-                                      Temporal.PlainDate.compare(
-                                        h.date,
-                                        windowStart,
-                                      ) >= 0 &&
-                                      Temporal.PlainDate.compare(
-                                        h.date,
-                                        windowEnd,
-                                      ) <= 0,
-                                  )
-                                  .sort((a, b) =>
-                                    Temporal.PlainDate.compare(a.date, b.date),
-                                  )
-                              : [];
-                          const formatDate = (d: Temporal.PlainDate) =>
-                            `${d.day.toString().padStart(2, "0")}/${d.month.toString().padStart(2, "0")}/${d.year}`;
-                          return inWindow.length === 0 ? (
-                            <div className="p-3 text-sm text-gray-500 dark:text-gray-400">
-                              No holidays in the selected window.
-                            </div>
-                          ) : (
-                            <table className="w-full text-sm text-left">
-                              <thead className="sticky top-0 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200">
-                                <tr>
-                                  <th className="px-3 py-2 font-medium">
-                                    Date
-                                  </th>
-                                  <th className="px-3 py-2 font-medium">
-                                    Name
-                                  </th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {inWindow.map((h, i) => (
-                                  <tr
-                                    key={`${h.date.toString()}-${i}`}
-                                    className="border-t border-gray-200 dark:border-gray-600 text-gray-900 dark:text-gray-100"
-                                  >
-                                    <td className="px-3 py-1.5 whitespace-nowrap">
-                                      {formatDate(h.date)}
-                                    </td>
-                                    <td className="px-3 py-1.5">{h.name}</td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          );
-                        })()
+                        <table className="w-full text-sm text-left">
+                          <thead className="sticky top-0 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200">
+                            <tr>
+                              <th className="px-3 py-2 font-medium">Date</th>
+                              <th className="px-3 py-2 font-medium">Name</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {holidaysInWindow.map((h, i) => (
+                              <tr
+                                key={`${h.date.toString()}-${i}`}
+                                className="border-t border-gray-200 dark:border-gray-600 text-gray-900 dark:text-gray-100"
+                              >
+                                <td className="px-3 py-1.5 whitespace-nowrap">
+                                  {formatDate(h.date)}
+                                </td>
+                                <td className="px-3 py-1.5">{h.name}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
                       )}
                     </div>
                   </div>
@@ -1348,9 +983,6 @@ function VacationCalculator() {
                         placeholder="e.g. 5, 10, 15, 20"
                         className="w-full p-2 border border-gray-300 dark:border-gray-600 rounded-md focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-700 dark:text-gray-100"
                       />
-                      {formData.vacationDaysList.length === 0 && (
-                        <WarningMessage message="Enter at least one day count" />
-                      )}
                     </div>
                   )}
                 </FormSection>
@@ -1362,7 +994,7 @@ function VacationCalculator() {
                     value={formData.windowStart}
                     tooltip="Earliest date your vacation days can start; adjacent weekends and holidays may fall before it"
                     onChange={handleWindowStartChange}
-                    errorMessage={getWindowStartErrorMessage()}
+                    errorMessage={getWindowStartError(formData)}
                   />
                   <DateField
                     label="Window End"
@@ -1370,19 +1002,23 @@ function VacationCalculator() {
                     value={formData.windowEnd}
                     tooltip="Latest date your vacation days can end; adjacent weekends and holidays may fall after it"
                     onChange={handleWindowEndChange}
-                    errorMessage={getWindowEndErrorMessage()}
+                    errorMessage={getWindowEndError(formData)}
                   />
                 </FormSection>
               </div>
               <div className="shrink-0 p-4 border-t border-gray-200 dark:border-gray-700">
                 <button
                   type="button"
-                  onClick={handleCalculate}
-                  disabled={hasErrors()}
+                  onClick={
+                    calculationInput
+                      ? () => handleCalculate(calculationInput)
+                      : undefined
+                  }
+                  disabled={!calculationInput}
                   className={`w-full px-4 py-3 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 focus:ring-offset-white dark:focus:ring-offset-gray-800 ${
-                    hasErrors()
-                      ? "bg-gray-400 dark:bg-gray-600 text-gray-200 cursor-not-allowed"
-                      : "bg-indigo-600 text-white hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-600"
+                    calculationInput
+                      ? "bg-indigo-600 text-white hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-600"
+                      : "bg-gray-400 dark:bg-gray-600 text-gray-200 cursor-not-allowed"
                   }`}
                 >
                   Calculate
@@ -1397,136 +1033,101 @@ function VacationCalculator() {
           {showCalendars ? (
             <div>
               <Card className="p-4">
-                {(() => {
-                  const periodsByExtraDays = new Map<
-                    number,
-                    VacationPeriod[]
-                  >();
+                <div className="space-y-2">
+                  {periodGroups.map(({ extraDays, periods }) => {
+                    const isExtraDaysExpanded =
+                      expandedExtraDays.has(extraDays);
 
-                  vacationPeriods.forEach((period) => {
-                    const totalDaysOff =
-                      period.offStart.until(period.offEnd, {
-                        largestUnit: "day",
-                      }).days + 1;
-                    const extraDays = totalDaysOff - period.vacationDays;
+                    return (
+                      <div
+                        key={extraDays}
+                        className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden"
+                      >
+                        {/* Level 1: Extra Days Row */}
+                        <button
+                          className="w-full px-4 py-3 bg-indigo-50 dark:bg-indigo-900/30 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-left flex items-center justify-between transition-colors"
+                          onClick={() => {
+                            const newExpanded = new Set(expandedExtraDays);
+                            if (isExtraDaysExpanded) {
+                              newExpanded.delete(extraDays);
+                            } else {
+                              newExpanded.add(extraDays);
+                            }
+                            setExpandedExtraDays(newExpanded);
+                          }}
+                        >
+                          <span className="font-semibold text-indigo-900 dark:text-indigo-200">
+                            {extraDays} Extra Days ({periods.length} option
+                            {periods.length !== 1 ? "s" : ""})
+                          </span>
+                          <span className="text-indigo-600 dark:text-indigo-400">
+                            {isExtraDaysExpanded ? "▼" : "▶"}
+                          </span>
+                        </button>
 
-                    if (!periodsByExtraDays.has(extraDays)) {
-                      periodsByExtraDays.set(extraDays, []);
-                    }
-                    periodsByExtraDays.get(extraDays)!.push(period);
-                  });
+                        {/* Level 2: Date Ranges (when extra days row is expanded) */}
+                        {isExtraDaysExpanded && (
+                          <div className="bg-white dark:bg-gray-800">
+                            {periods.map((period, index) => {
+                              const periodKey = `${extraDays}-${index}`;
+                              const isPeriodExpanded =
+                                expandedPeriods.has(periodKey);
 
-                  const sortedExtraDays = Array.from(
-                    periodsByExtraDays.keys(),
-                  ).sort((a, b) => b - a);
-
-                  const formatDate = (date: Temporal.PlainDate): string => {
-                    const day = date.day.toString().padStart(2, "0");
-                    const month = date.month.toString().padStart(2, "0");
-                    const year = date.year;
-                    return `${day}/${month}/${year}`;
-                  };
-
-                  return (
-                    <div className="space-y-2">
-                      {sortedExtraDays.map((extraDays) => {
-                        const periods = periodsByExtraDays.get(extraDays)!;
-                        const isExtraDaysExpanded =
-                          expandedExtraDays.has(extraDays);
-
-                        return (
-                          <div
-                            key={extraDays}
-                            className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden"
-                          >
-                            {/* Level 1: Extra Days Row */}
-                            <button
-                              className="w-full px-4 py-3 bg-indigo-50 dark:bg-indigo-900/30 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-left flex items-center justify-between transition-colors"
-                              onClick={() => {
-                                const newExpanded = new Set(expandedExtraDays);
-                                if (isExtraDaysExpanded) {
-                                  newExpanded.delete(extraDays);
-                                } else {
-                                  newExpanded.add(extraDays);
-                                }
-                                setExpandedExtraDays(newExpanded);
-                              }}
-                            >
-                              <span className="font-semibold text-indigo-900 dark:text-indigo-200">
-                                {extraDays} Extra Days ({periods.length} option
-                                {periods.length !== 1 ? "s" : ""})
-                              </span>
-                              <span className="text-indigo-600 dark:text-indigo-400">
-                                {isExtraDaysExpanded ? "▼" : "▶"}
-                              </span>
-                            </button>
-
-                            {/* Level 2: Date Ranges (when extra days row is expanded) */}
-                            {isExtraDaysExpanded && (
-                              <div className="bg-white dark:bg-gray-800">
-                                {periods.map((period, index) => {
-                                  const periodKey = `${extraDays}-${index}`;
-                                  const isPeriodExpanded =
-                                    expandedPeriods.has(periodKey);
-
-                                  return (
-                                    <div
-                                      key={periodKey}
-                                      className="border-t border-gray-200 dark:border-gray-700"
-                                    >
-                                      {/* Date Range Row */}
-                                      <button
-                                        className="w-full px-6 py-3 hover:bg-gray-50 dark:hover:bg-gray-700/50 text-left flex items-center justify-between transition-colors"
-                                        onClick={() => {
-                                          const newExpanded = new Set(
-                                            expandedPeriods,
-                                          );
-                                          if (isPeriodExpanded) {
-                                            newExpanded.delete(periodKey);
-                                          } else {
-                                            newExpanded.add(periodKey);
-                                          }
-                                          setExpandedPeriods(newExpanded);
-                                        }}
-                                      >
-                                        <div className="flex items-center space-x-4">
-                                          <span className="text-gray-700 dark:text-gray-300">
-                                            {formatDate(period.vacationStart)} -{" "}
-                                            {formatDate(period.vacationEnd)}
-                                          </span>
-                                          <span className="text-sm text-gray-500 dark:text-gray-400">
-                                            ({period.vacationDays} vacation
-                                            days)
-                                          </span>
-                                        </div>
-                                        <span className="text-gray-400 dark:text-gray-500">
-                                          {isPeriodExpanded ? "▼" : "▶"}
-                                        </span>
-                                      </button>
-
-                                      {/* Level 3: Calendar (when date range is expanded) */}
-                                      {isPeriodExpanded && (
-                                        <div className="px-6 py-4 bg-gray-50 dark:bg-gray-900/50 border-t border-gray-200 dark:border-gray-700">
-                                          <CalendarView
-                                            offStart={period.offStart}
-                                            offEnd={period.offEnd}
-                                            vacationStart={period.vacationStart}
-                                            vacationEnd={period.vacationEnd}
-                                            vacationDays={period.vacationDays}
-                                          />
-                                        </div>
-                                      )}
+                              return (
+                                <div
+                                  key={periodKey}
+                                  className="border-t border-gray-200 dark:border-gray-700"
+                                >
+                                  {/* Date Range Row */}
+                                  <button
+                                    className="w-full px-6 py-3 hover:bg-gray-50 dark:hover:bg-gray-700/50 text-left flex items-center justify-between transition-colors"
+                                    onClick={() => {
+                                      const newExpanded = new Set(
+                                        expandedPeriods,
+                                      );
+                                      if (isPeriodExpanded) {
+                                        newExpanded.delete(periodKey);
+                                      } else {
+                                        newExpanded.add(periodKey);
+                                      }
+                                      setExpandedPeriods(newExpanded);
+                                    }}
+                                  >
+                                    <div className="flex items-center space-x-4">
+                                      <span className="text-gray-700 dark:text-gray-300">
+                                        {formatDate(period.vacationStart)} -{" "}
+                                        {formatDate(period.vacationEnd)}
+                                      </span>
+                                      <span className="text-sm text-gray-500 dark:text-gray-400">
+                                        ({period.vacationDays} vacation days)
+                                      </span>
                                     </div>
-                                  );
-                                })}
-                              </div>
-                            )}
+                                    <span className="text-gray-400 dark:text-gray-500">
+                                      {isPeriodExpanded ? "▼" : "▶"}
+                                    </span>
+                                  </button>
+
+                                  {/* Level 3: Calendar (when date range is expanded) */}
+                                  {isPeriodExpanded && (
+                                    <div className="px-6 py-4 bg-gray-50 dark:bg-gray-900/50 border-t border-gray-200 dark:border-gray-700">
+                                      <CalendarView
+                                        offStart={period.offStart}
+                                        offEnd={period.offEnd}
+                                        vacationStart={period.vacationStart}
+                                        vacationEnd={period.vacationEnd}
+                                        vacationDays={period.vacationDays}
+                                      />
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
                           </div>
-                        );
-                      })}
-                    </div>
-                  );
-                })()}
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </Card>
             </div>
           ) : (
